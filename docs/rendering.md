@@ -47,9 +47,10 @@
 - Worker (`npm run render:worker`) verarbeitet queued Jobs → processing → succeeded/failed.
 - Renderer nutzt pdfkit, lädt Fonts aus `FONTS_PATH`, rendert einfache Scene-Objekte:
   - text (x/y, fontFamily, fontSize, color, rotation, maxWidth)
-  - text align (left/center/right/justify), opacity
+  - text align (left/center/right/justify), opacity, fontStyle (normal/bold/italic/bolditalic, versucht `Font-Bold/Italic/BoldItalic` Fallback Helvetica)
   - rect (fill/stroke, strokeColor, strokeWidth, fillOpacity/strokeOpacity, radius, globalOpacity)
   - line (stroke, strokeColor, strokeWidth, strokeOpacity, globalOpacity)
+  - ellipse (fill/stroke, strokeColor, strokeWidth, fillOpacity/strokeOpacity, globalOpacity)
   - image (lokale Pfade, nur wenn im Storage-Basis-Verzeichnis), optional `uploadId` (holt Pfad aus uploads.uri), `minDpi` prüft DPI gegen Upload-Pixelmaße und Zielgröße (mm), `globalOpacity`, optional `clipRect` (x/y/width/height in Canvas-Einheiten), rotation (über Scene-Objekt rotation)
 - Page-Size aus Scene.canvas (mm→pt, default A4).
 - Bei Erfolg: pdf_uri gesetzt, Shopware-Mapping aktualisiert, Outbound-Webhook (optional, wenn URL/Secret gesetzt).

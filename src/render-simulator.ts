@@ -58,36 +58,52 @@ const resolveImagePath = (uri: string): string | null => {
   return abs;
 };
 
-type SceneObject = {
-  type: string;
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
-  text?: string;
-  fontFamily?: string;
-  fontSize?: number;
-  fontStyle?: 'normal' | 'bold' | 'italic' | 'bolditalic';
+type EllipseObject = {
+  type: 'ellipse';
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
   color?: string;
   strokeColor?: string;
   strokeWidth?: number;
-  strokeOpacity?: number;
   fillOpacity?: number;
+  strokeOpacity?: number;
   globalOpacity?: number;
-  x1?: number;
-  y1?: number;
-  x2?: number;
-  y2?: number;
-  uri?: string;
-  uploadId?: number;
-  maxWidth?: number;
-  rotation?: number;
-  radius?: number;
-  align?: 'left' | 'center' | 'right' | 'justify';
-  minDpi?: number;
-  opacity?: number;
-  clipRect?: { x: number; y: number; width: number; height: number };
 };
+
+type SceneObject =
+  | {
+      type: string;
+      x?: number;
+      y?: number;
+      width?: number;
+      height?: number;
+      text?: string;
+      fontFamily?: string;
+      fontSize?: number;
+      fontStyle?: 'normal' | 'bold' | 'italic' | 'bolditalic';
+      color?: string;
+      strokeColor?: string;
+      strokeWidth?: number;
+      strokeOpacity?: number;
+      fillOpacity?: number;
+      globalOpacity?: number;
+      x1?: number;
+      y1?: number;
+      x2?: number;
+      y2?: number;
+      uri?: string;
+      uploadId?: number;
+      maxWidth?: number;
+      rotation?: number;
+      radius?: number;
+      align?: 'left' | 'center' | 'right' | 'justify';
+      minDpi?: number;
+      opacity?: number;
+      clipRect?: { x: number; y: number; width: number; height: number };
+    }
+  | EllipseObject;
 
 type Scene = {
   canvas?: {
@@ -116,21 +132,27 @@ const renderScene = async (doc: PDFKit.PDFDocument, scene: Scene) => {
       case 'text': {
         if (obj.globalOpacity !== undefined) doc.opacity(obj.globalOpacity);
         if (obj.opacity !== undefined) doc.fillOpacity(obj.opacity);
-        const fontName = obj.fontFamily;
-        if (fontName) {
-          try {
-            doc.font(fontName);
-          } catch {
-            doc.font('Helvetica');
+        const baseFont = obj.fontFamily;
+        const style = obj.fontStyle || 'normal';
+        const candidates: string[] = [];
+        if (baseFont) {
+          if (style === 'bolditalic') {
+            candidates.push(`${baseFont}-BoldItalic`, `${baseFont}-Bold`, `${baseFont}-Italic`, baseFont);
+          } else if (style === 'bold') {
+            candidates.push(`${baseFont}-Bold`, baseFont);
+          } else if (style === 'italic') {
+            candidates.push(`${baseFont}-Italic`, baseFont);
+          } else {
+            candidates.push(baseFont);
           }
-        } else {
-          doc.font('Helvetica');
         }
-        if (obj.fontStyle === 'italic') {
+        candidates.push('Helvetica');
+        for (const f of candidates) {
           try {
-            doc.font(`${fontName}-Italic`);
+            doc.font(f);
+            break;
           } catch {
-            /* ignore */
+            // try next
           }
         }
         const size = obj.fontSize || 12;
@@ -236,6 +258,30 @@ const renderScene = async (doc: PDFKit.PDFDocument, scene: Scene) => {
         } catch {
           // skip if image cannot be loaded
         }
+        break;
+      }
+      case 'ellipse': {
+        const el = obj as EllipseObject;
+        const rx = toPt(el.rx);
+        const ry = toPt(el.ry);
+        doc.save();
+        if (el.globalOpacity !== undefined) doc.opacity(el.globalOpacity);
+        if (el.color) doc.fillColor(el.color);
+        if (el.strokeColor) doc.strokeColor(el.strokeColor);
+        if (el.fillOpacity !== undefined) doc.fillOpacity(el.fillOpacity);
+        if (el.strokeOpacity !== undefined) doc.strokeOpacity(el.strokeOpacity);
+        doc.lineWidth(el.strokeWidth || 1);
+        doc.ellipse(x, y, rx, ry);
+        if (el.color) {
+          if (el.strokeColor) {
+            doc.fillAndStroke();
+          } else {
+            doc.fill();
+          }
+        } else {
+          doc.stroke();
+        }
+        doc.restore();
         break;
       }
       default:
