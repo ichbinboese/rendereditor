@@ -4,6 +4,7 @@ import {
   getProjectForVersion,
   getProjectVersionById,
   getRenderJob,
+  getUpload,
   upsertShopwareMapping,
   updateRenderJobStatus
 } from './db';
@@ -17,6 +18,7 @@ const ensureDir = async (dir: string) => {
 };
 
 const mmToPt = (mm: number) => mm * 2.8346456693;
+const mmToInch = (mm: number) => mm / 25.4;
 
 const loadFonts = async (doc: PDFKit.PDFDocument) => {
   try {
@@ -65,20 +67,26 @@ type SceneObject = {
   text?: string;
   fontFamily?: string;
   fontSize?: number;
+  fontStyle?: 'normal' | 'bold' | 'italic' | 'bolditalic';
   color?: string;
   strokeColor?: string;
   strokeWidth?: number;
   strokeOpacity?: number;
   fillOpacity?: number;
+  globalOpacity?: number;
   x1?: number;
   y1?: number;
   x2?: number;
   y2?: number;
   uri?: string;
+  uploadId?: number;
   maxWidth?: number;
   rotation?: number;
   radius?: number;
   align?: 'left' | 'center' | 'right' | 'justify';
+  minDpi?: number;
+  opacity?: number;
+  clipRect?: { x: number; y: number; width: number; height: number };
 };
 
 type Scene = {
@@ -106,6 +114,8 @@ const renderScene = async (doc: PDFKit.PDFDocument, scene: Scene) => {
     const y = toPt(obj.y || 0);
     switch (obj.type) {
       case 'text': {
+        if (obj.globalOpacity !== undefined) doc.opacity(obj.globalOpacity);
+        if (obj.opacity !== undefined) doc.fillOpacity(obj.opacity);
         const fontName = obj.fontFamily;
         if (fontName) {
           try {
@@ -115,6 +125,13 @@ const renderScene = async (doc: PDFKit.PDFDocument, scene: Scene) => {
           }
         } else {
           doc.font('Helvetica');
+        }
+        if (obj.fontStyle === 'italic') {
+          try {
+            doc.font(`${fontName}-Italic`);
+          } catch {
+            /* ignore */
+          }
         }
         const size = obj.fontSize || 12;
         doc.fontSize(size);
@@ -133,6 +150,7 @@ const renderScene = async (doc: PDFKit.PDFDocument, scene: Scene) => {
         const w = toPt(obj.width || 0);
         const h = toPt(obj.height || 0);
         doc.save();
+        if (obj.globalOpacity !== undefined) doc.opacity(obj.globalOpacity);
         if (obj.color) doc.fillColor(obj.color);
         if (obj.strokeColor) doc.strokeColor(obj.strokeColor);
         if (obj.fillOpacity !== undefined) doc.fillOpacity(obj.fillOpacity);
@@ -159,19 +177,52 @@ const renderScene = async (doc: PDFKit.PDFDocument, scene: Scene) => {
         const x2 = toPt(obj.x2 || 0);
         const y2 = toPt(obj.y2 || 0);
         doc.save();
+        if (obj.globalOpacity !== undefined) doc.opacity(obj.globalOpacity);
         if (obj.color) doc.strokeColor(obj.color);
         if (obj.strokeColor) doc.strokeColor(obj.strokeColor);
+        if (obj.strokeOpacity !== undefined) doc.strokeOpacity(obj.strokeOpacity);
         doc.lineWidth(obj.strokeWidth || 1);
         doc.moveTo(x, y).lineTo(x2, y2).stroke();
         doc.restore();
         break;
       }
       case 'image': {
-        const imgPath = obj.uri ? resolveImagePath(obj.uri) : null;
+        let imgPath = obj.uri ? resolveImagePath(obj.uri) : null;
+        let uploadMeta: Awaited<ReturnType<typeof getUpload>> | null = null;
+        if (!imgPath && obj.uploadId) {
+          uploadMeta = await getUpload(obj.uploadId);
+          if (uploadMeta?.uri) {
+            imgPath = resolveImagePath(uploadMeta.uri);
+          }
+        }
         if (!imgPath) break;
         const w = obj.width ? toPt(obj.width) : undefined;
         const h = obj.height ? toPt(obj.height) : undefined;
+        // DPI-Check, wenn Upload Pixel-Dimensionen und Zielgröße vorhanden
+        if (uploadMeta && uploadMeta.width_px && uploadMeta.height_px && obj.width && obj.height) {
+          const targetInchX = mmToInch(obj.width);
+          const targetInchY = mmToInch(obj.height);
+          const dpiX = uploadMeta.width_px / targetInchX;
+          const dpiY = uploadMeta.height_px / targetInchY;
+          const minDpi = obj.minDpi || 150;
+          if (Math.min(dpiX, dpiY) < minDpi) {
+            throw new Error(`image_dpi_too_low (min ${minDpi}, got ${dpiX.toFixed(1)}x${dpiY.toFixed(1)})`);
+          }
+        }
         try {
+          doc.save();
+          if (obj.globalOpacity !== undefined) doc.opacity(obj.globalOpacity);
+          const rotation = obj.rotation || 0;
+          if (rotation) {
+            doc.rotate(rotation, { origin: [x, y] });
+          }
+          if (obj.clipRect) {
+            const cx = toPt(obj.clipRect.x);
+            const cy = toPt(obj.clipRect.y);
+            const cw = toPt(obj.clipRect.width);
+            const ch = toPt(obj.clipRect.height);
+            doc.rect(cx, cy, cw, ch).clip();
+          }
           if (w && h) {
             doc.image(imgPath, x, y, { width: w, height: h });
           } else if (w) {
@@ -181,6 +232,7 @@ const renderScene = async (doc: PDFKit.PDFDocument, scene: Scene) => {
           } else {
             doc.image(imgPath, x, y);
           }
+          doc.restore();
         } catch {
           // skip if image cannot be loaded
         }
